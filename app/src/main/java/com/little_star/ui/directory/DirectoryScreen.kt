@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.little_star.R
+import com.little_star.benchmark.BenchmarkRunInfo
 import com.little_star.model.ImageDetectionResult
 import com.little_star.ui.components.DetectionResultCard
 import com.little_star.ui.components.DetectorStateBanner
@@ -82,6 +83,21 @@ fun DirectoryScreen(
     val results by directoryViewModel.results.collectAsState()
     val thumbnails by directoryViewModel.thumbnails.collectAsState()
     val detectorState by sharedViewModel.detectorState.collectAsState()
+    val benchmarkSummary by directoryViewModel.benchmarkSummary.collectAsState()
+
+    // CoastalGuard benchmark: describe the model that is loaded right now
+    val buildRunInfo: () -> BenchmarkRunInfo = {
+        val m = sharedViewModel.getCurrentModel()
+        BenchmarkRunInfo(
+            modelFile = m?.fileName ?: "unknown",
+            modelPackage = m?.packageName ?: "unknown",
+            modelSizeBytes = m?.fileSize ?: 0L,
+            accelerator = sharedViewModel.getCurrentAccelerator()?.name ?: "unknown",
+            backend = sharedViewModel.getCurrentBackend()?.name ?: "unknown",
+            inferenceType = sharedViewModel.getCurrentInferenceType()?.name ?: "unknown",
+            confThreshold = sharedViewModel.confThreshold.value
+        )
+    }
 
     var fullScreenIndex by remember { mutableStateOf<Int>(-1) }
 
@@ -124,7 +140,8 @@ fun DirectoryScreen(
                 },
                 drawBoxesLambda = { bitmap, detections ->
                     sharedViewModel.drawDetectionBoxes(bitmap, detections)
-                }
+                },
+                runInfo = buildRunInfo()
             )
         }
     }
@@ -263,6 +280,26 @@ fun DirectoryScreen(
                 }
             }
 
+            // CoastalGuard benchmark summary (GREENATHON P5 measurements)
+            benchmarkSummary?.let { summary ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = "Benchmark",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        summary.lines().forEach { line ->
+                            Text(text = line, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+
             // 检测结果列表（包含头部统计信息）
             if (results.isNotEmpty()) {
                 LazyColumn(
@@ -335,7 +372,8 @@ fun DirectoryScreen(
                                     },
                                     drawBoxesLambda = { bitmap, detections ->
                                         sharedViewModel.drawDetectionBoxes(bitmap, detections)
-                                    }
+                                    },
+                                    runInfo = buildRunInfo()
                                 )
                             }
                         }

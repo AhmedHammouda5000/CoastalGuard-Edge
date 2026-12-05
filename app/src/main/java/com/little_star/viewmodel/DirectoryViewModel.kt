@@ -7,10 +7,14 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.little_star.R
+import com.little_star.benchmark.BenchmarkRecorder
+import com.little_star.benchmark.BenchmarkRunInfo
+import com.little_star.benchmark.BenchmarkSummary
 import com.little_star.detector.model.DetectionResult
 import com.little_star.model.DirectoryItem
 import com.little_star.model.ImageDetectionResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,6 +51,10 @@ class DirectoryViewModel : ViewModel() {
     private val _thumbnails = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
     val thumbnails: StateFlow<Map<String, Bitmap>> = _thumbnails.asStateFlow()
 
+    /** CoastalGuard benchmark: summary of the last run (null until a run finishes) */
+    private val _benchmarkSummary = MutableStateFlow<BenchmarkSummary?>(null)
+    val benchmarkSummary: StateFlow<BenchmarkSummary?> = _benchmarkSummary.asStateFlow()
+
     /** 已处理数量 */
     val processedCount: Int get() = _results.value.size
 
@@ -67,7 +75,8 @@ class DirectoryViewModel : ViewModel() {
         context: Context,
         treeUri: Uri,
         detectLambda: suspend (String, Bitmap, Float) -> ImageDetectionResult,
-        drawBoxesLambda: (Bitmap, List<DetectionResult>) -> Bitmap
+        drawBoxesLambda: (Bitmap, List<DetectionResult>) -> Bitmap,
+        runInfo: BenchmarkRunInfo? = null
     ) {
         _currentDirectoryUri = treeUri
         viewModelScope.launch {
@@ -76,6 +85,7 @@ class DirectoryViewModel : ViewModel() {
             _thumbnails.value = emptyMap()
             _processingProgress.value = 0 to 0
             _isProcessing.value = true
+            _benchmarkSummary.value = null
 
             _statusText.value = context.getString(R.string.dir_scanning)
 
@@ -108,6 +118,16 @@ class DirectoryViewModel : ViewModel() {
             _processingProgress.value = 0 to total
             _statusText.value = context.getString(R.string.dir_detecting, 0, total)
 
+            // CoastalGuard benchmark: idle power first (about 2 s), then record every image
+            val recorder = runInfo?.let { BenchmarkRecorder(context.applicationContext, it) }
+            if (recorder != null) {
+                repeat(10) {
+                    recorder.sampleIdle()
+                    delay(200)
+                }
+                recorder.start()
+            }
+
             for ((index, file) in imageFiles.withIndex()) {
                 val fileName = file.name ?: "unknown"
 
@@ -126,7 +146,10 @@ class DirectoryViewModel : ViewModel() {
                             return@withContext (DirectoryItem(fileName, emptyList(), -1.0, context.getString(R.string.dir_cannot_decode)) to null)
                         }
 
+                        val t0 = System.nanoTime()
                         val detectionResult = detectLambda(fileName, originalBitmap, 0.25f)
+                        val totalMs = (System.nanoTime() - t0) / 1e6
+                        recorder?.add(fileName, detectionResult.inferenceTimeMs, totalMs, detectionResult.detections.size)
                         val resultBitmap = if (detectionResult.detections.isNotEmpty()) {
                             drawBoxesLambda(originalBitmap, detectionResult.detections)
                         } else null
@@ -159,6 +182,9 @@ class DirectoryViewModel : ViewModel() {
 
             val detectedCount = _results.value.count { it.detections.isNotEmpty() }
             _statusText.value = context.getString(R.string.dir_complete, detectedCount, total)
+            if (recorder != null) {
+                _benchmarkSummary.value = withContext(Dispatchers.IO) { recorder.finish() }
+            }
             _isProcessing.value = false
         }
     }
@@ -173,6 +199,7 @@ class DirectoryViewModel : ViewModel() {
         _selectedDirectoryName.value = null
         _processingProgress.value = 0 to 0
         _statusText.value = null
+        _benchmarkSummary.value = null
     }
 
     /** 判断是否为图片文件 */

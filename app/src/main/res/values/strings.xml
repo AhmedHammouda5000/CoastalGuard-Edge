@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Yolo TFLite</string>
+    <string name="app_name">CoastalGuard Edge</string>
 
     <!-- ========== MainHomeScreen ========== -->
     <string name="main_home_title">YOLO Recognition</string>
