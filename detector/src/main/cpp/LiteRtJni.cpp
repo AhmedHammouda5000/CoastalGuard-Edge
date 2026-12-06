@@ -397,6 +397,24 @@ Java_com_little_1star_detector_impl_tflite_LiteRtNativeDetector_nativeInit(
                     LOGI("GPU: precision fp%d requested, %s", atoi(gprop) == 32 ? 32 : 16, ok ? "set" : "NOT set");
                 }
             }
+            {   // TIKI TAKA: two optional GPU scheduling switches for a test, off by default:
+                //   adb shell setprop debug.coastal.gpu_priority high|normal|low
+                //   adb shell setprop debug.coastal.gpu_wait active|passive
+                char pp[PROP_VALUE_MAX] = {0}, wp[PROP_VALUE_MAX] = {0};
+                auto g = gpu_options->GetGpuOptions();
+                if (g.HasValue() && __system_property_get("debug.coastal.gpu_priority", pp) > 0) {
+                    auto pr = pp[0] == 'h' ? litert::GpuOptions::Priority::kHigh
+                            : pp[0] == 'l' ? litert::GpuOptions::Priority::kLow : litert::GpuOptions::Priority::kNormal;
+                    bool ok = g.Value().SetPriority(pr).HasValue();
+                    LOGI("GPU: priority %s requested, %s", pp, ok ? "set" : "NOT set");
+                }
+                if (g.HasValue() && __system_property_get("debug.coastal.gpu_wait", wp) > 0) {
+                    auto wt = wp[0] == 'a' ? litert::GpuOptions::SyncExecutionModeWaitType::kActive
+                                           : litert::GpuOptions::SyncExecutionModeWaitType::kPassive;
+                    bool ok = g.Value().SetSyncExecutionModeWaitType(wt) == kLiteRtStatusOk;
+                    LOGI("GPU: wait type %s requested, %s", wp, ok ? "set" : "NOT set");
+                }
+            }
             LOGI("GPU: 使用默认后端（OpenCL），不强制 OpenGL ES");
         }
 
