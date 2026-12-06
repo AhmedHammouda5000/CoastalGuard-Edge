@@ -10,6 +10,7 @@
 #include <chrono>
 #include <vector>
 #include <cstdlib>  // setenv()
+#include <sys/system_properties.h>
 // EGL fence sync: 用于 GL→GPU delegate 异步同步
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -387,7 +388,37 @@ Java_com_little_1star_detector_impl_tflite_LiteRtNativeDetector_nativeInit(
             }
             gpu_options = std::make_unique<litert::Options>(std::move(opts_result.Value()));
             gpu_options->SetHardwareAccelerators(litert::HwAccelerators::kGpu);
+            {   // TIKI TAKA: optional GPU numeric precision for a test:  adb shell setprop debug.coastal.gpu_precision 16|32
+                char gprop[PROP_VALUE_MAX] = {0};
+                if (__system_property_get("debug.coastal.gpu_precision", gprop) > 0 && atoi(gprop) > 0) {
+                    auto g = gpu_options->GetGpuOptions();
+                    bool ok = g.HasValue() && g.Value().SetPrecision(atoi(gprop) == 32
+                        ? litert::GpuOptions::Precision::kFp32 : litert::GpuOptions::Precision::kFp16).HasValue();
+                    LOGI("GPU: precision fp%d requested, %s", atoi(gprop) == 32 ? 32 : 16, ok ? "set" : "NOT set");
+                }
+            }
             LOGI("GPU: 使用默认后端（OpenCL），不强制 OpenGL ES");
+        }
+
+        // CPU options (TIKI TAKA): explicit thread count for the XNNPACK path. Default 4; can be changed for a test
+        // without rebuilding:  adb shell setprop debug.coastal.threads <n>
+        std::unique_ptr<litert::Options> cpu_options;
+        if (accelerator_mode == 0) {
+            int threads = 4;
+            char prop[PROP_VALUE_MAX] = {0};
+            if (__system_property_get("debug.coastal.threads", prop) > 0 && atoi(prop) > 0) threads = atoi(prop);
+            auto opts_result = litert::Options::Create();
+            if (opts_result.HasValue()) {
+                cpu_options = std::make_unique<litert::Options>(std::move(opts_result.Value()));
+                cpu_options->SetHardwareAccelerators(litert::HwAccelerators::kCpu);
+                auto cpu = cpu_options->GetCpuOptions();
+                if (cpu.HasValue() && cpu.Value().SetNumThreads(threads).HasValue()) {
+                    LOGI("CPU: %d threads", threads);
+                } else {
+                    LOGE("CPU: could not set the thread count, using the library default");
+                    cpu_options.reset();
+                }
+            }
         }
 
         // Create CompiledModel
@@ -413,6 +444,7 @@ Java_com_little_1star_detector_impl_tflite_LiteRtNativeDetector_nativeInit(
             litert::BufferRef<uint8_t> model_buffer(asset_buf, asset_size);
             litert::Options* active_options = npu_options ? npu_options.get()
                                              : gpu_options ? gpu_options.get()
+                                             : cpu_options ? cpu_options.get()
                                              : nullptr;
             auto model_result = active_options
                 ? litert::CompiledModel::Create(*g_shared_env, model_buffer, *active_options)
@@ -429,6 +461,7 @@ Java_com_little_1star_detector_impl_tflite_LiteRtNativeDetector_nativeInit(
         } else {
             litert::Options* active_options = npu_options ? npu_options.get()
                                              : gpu_options ? gpu_options.get()
+                                             : cpu_options ? cpu_options.get()
                                              : nullptr;
             auto model_result = active_options
                 ? litert::CompiledModel::Create(*g_shared_env, model_path_str, *active_options)
