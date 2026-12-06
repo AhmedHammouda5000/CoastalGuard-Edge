@@ -1,0 +1,7 @@
+Cardboard
+Fabrics
+Glass
+Metal
+Other
+Plastic
+Wood
